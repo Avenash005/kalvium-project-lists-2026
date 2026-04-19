@@ -1,24 +1,35 @@
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
+const prisma = require('../lib/prisma');
 
 async function purchaseItem(req, res) {
   try {
     const { userId, productId } = req.body;
 
-    const product = await prisma.product.findUnique({ where: { id: productId } });
-    console.log('Product price:', product.price); 
+    const result = await prisma.$transaction(async (tx) => {
+      const product = await tx.product.findUnique({ 
+        where: { id: productId } 
+      });
+      if (!product) {
+        throw new Error('Product not found');
+      }
+      console.log('Product price:', product.price); 
 
-    const order = await prisma.order.create({
-      data: { userId, productId, quantity: 1 },
+      const order = await tx.order.create({
+        data: { userId, productId, quantity: 1 },
+      });
+
+      await tx.product.update({
+        where: { id: productId },
+        data: { stock: { decrement: 1 } },
+      });
+
+      return { order, product };
     });
 
-    await prisma.product.update({
-      where: { id: productId },
-      data: { stock: { decrement: 1 } },
-    });
-
-    res.status(201).json({ order });
+    res.status(201).json({ order: result.order });
   } catch (err) {
+    if (err.message === 'Product not found') {
+      return res.status(404).json({ error: err.message });
+    }
     res.status(500).json({ error: err.message });
   }
 }
